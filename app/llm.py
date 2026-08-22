@@ -42,10 +42,15 @@ class Llm(Protocol):
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        api_key: str | None = None,
     ) -> LlmReply: ...
 
     async def transcribe(
-        self, data: bytes, mime: str, filename: str = "audio.ogg"
+        self,
+        data: bytes,
+        mime: str,
+        filename: str = "audio.ogg",
+        api_key: str | None = None,
     ) -> str: ...
 
 
@@ -63,22 +68,42 @@ class OpenAiLlm:
         # para el bench de modelos del 002). Ojo: la transcripción de audio
         # es una API de OpenAI — con otro proveedor degrada honesta
         # (LlmExhausted → fallback), por eso el bench alterno cubre texto.
+        self._default_api_key = api_key
+        self._base_url = base_url
         self._client = AsyncOpenAI(api_key=api_key, base_url=base_url)
         self._model = model
         self._transcribe_model = transcribe_model
         # Contadores de uso (para el bench de costos del 002): tokens reales
         # reportados por el proveedor, acumulados por instancia.
         self.usage = {"prompt": 0, "cached": 0, "completion": 0, "llamadas": 0}
+        # 022 — bring-your-own-key: un cliente AsyncOpenAI por key de cliente
+        # distinta a la default, cacheado por el proceso (evita reabrir
+        # conexión HTTP en cada turno de la misma conversación).
+        self._clients_by_key: dict[str, AsyncOpenAI] = {}
+
+    def _client_for(self, api_key: str | None) -> AsyncOpenAI:
+        if not api_key or api_key == self._default_api_key:
+            return self._client
+        cached = self._clients_by_key.get(api_key)
+        if cached is None:
+            cached = AsyncOpenAI(api_key=api_key, base_url=self._base_url)
+            self._clients_by_key[api_key] = cached
+        return cached
 
     async def transcribe(
-        self, data: bytes, mime: str, filename: str = "audio.ogg"
+        self,
+        data: bytes,
+        mime: str,
+        filename: str = "audio.ogg",
+        api_key: str | None = None,
     ) -> str:
         """Audio → texto (API de transcripción). Vacío/fallo → LlmExhausted."""
+        client = self._client_for(api_key)
         last_error: Exception | None = None
         content_type = (mime or "audio/ogg").split(";")[0].strip()
         for attempt in range(2):
             try:
-                resp = await self._client.audio.transcriptions.create(
+                resp = await client.audio.transcriptions.create(
                     model=self._transcribe_model,
                     file=(filename, data, content_type),
                     language="es",
@@ -99,7 +124,9 @@ class OpenAiLlm:
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        api_key: str | None = None,
     ) -> LlmReply:
+        client = self._client_for(api_key)
         last_error: Exception | None = None
         for attempt in range(self.RETRIES + 1):
             try:
@@ -107,7 +134,7 @@ class OpenAiLlm:
                 if tools:
                     kwargs["tools"] = tools
                     kwargs["tool_choice"] = "auto"
-                resp = await self._client.chat.completions.create(
+                resp = await client.chat.completions.create(
                     model=self._model, messages=messages, **kwargs
                 )
                 u = getattr(resp, "usage", None)

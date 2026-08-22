@@ -67,7 +67,9 @@ def _honest_failure(msg: InboundMessage) -> MediaPart:
     )
 
 
-async def _audio(ctx: AppContext, msg: InboundMessage) -> MediaPart:
+async def _audio(
+    ctx: AppContext, msg: InboundMessage, api_key: str | None = None
+) -> MediaPart:
     if not msg.media_id:
         return _honest_failure(msg)
     data, mime = await ctx.crm.get_media(msg.media_id)
@@ -76,7 +78,7 @@ async def _audio(ctx: AppContext, msg: InboundMessage) -> MediaPart:
     mime_clean = (mime or msg.media_mime or "audio/ogg").split(";")[0].strip()
     ext = _AUDIO_EXT.get(mime_clean, "ogg")
     transcript = await ctx.llm.transcribe(
-        data, mime_clean, filename=f"nota-de-voz.{ext}"
+        data, mime_clean, filename=f"nota-de-voz.{ext}", api_key=api_key
     )
     kind = "Nota de voz" if msg.media_voice else "Audio"
     return MediaPart(text=f"[{kind} del lead, transcrita]: {transcript}")
@@ -208,10 +210,14 @@ _HANDLERS = {
 }
 
 
-async def describe_item(ctx: AppContext, msg: InboundMessage) -> MediaPart:
+async def describe_item(
+    ctx: AppContext, msg: InboundMessage, api_key: str | None = None
+) -> MediaPart:
     """Convierte un ítem no-texto en contenido del turno. Nunca lanza."""
     handler = _HANDLERS.get(msg.type, _fallback)
     try:
+        if handler is _audio:
+            return await _audio(ctx, msg, api_key=api_key)
         return await handler(ctx, msg)
     except Exception:
         logger.exception(

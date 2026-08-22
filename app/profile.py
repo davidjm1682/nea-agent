@@ -46,6 +46,11 @@ class BusinessProfile:
     greeting: str | None = None
     kb_text: str | None = None
     resources: list[dict[str, str]] = field(default_factory=list)
+    # 022 — bring-your-own-key: si el cliente conectó su propia API key de
+    # OpenAI en el CRM, viaja aquí ya en claro (el CRM la descifra antes de
+    # exponerla por /api/bot/profile). None = seguir usando la key por
+    # defecto de esta instancia (OPENAI_API_KEY de Nea).
+    openai_api_key: str | None = None
 
     @property
     def has_knowledge(self) -> bool:
@@ -72,6 +77,7 @@ def profile_from_payload(payload: dict[str, Any], default_name: str) -> Business
         greeting=prof.get("greeting") or None,
         kb_text=kb_text,
         resources=resources,
+        openai_api_key=payload.get("openaiApiKey") or None,
     )
 
 

@@ -105,6 +105,10 @@ async def run_turn(
     except Exception as exc:
         logger.debug("typing de %s falló (%s) — sigo", identity, exc)
 
+    # Perfil primero (022): la transcripción de audio también debe usar la
+    # key propia del cliente si la conectó, no solo el turno de texto.
+    profile = await resolve_profile(ctx)
+
     # --- Contenido del turno: texto + multimedia procesada (spec 002) -----
     parts: list[str] = []
     image_uris: list[str] = []
@@ -114,7 +118,7 @@ async def run_turn(
             continue
         if m.type in ("text", "button", "interactive"):
             continue  # texto vacío raro: nada que procesar
-        part = await media.describe_item(ctx, m)
+        part = await media.describe_item(ctx, m, api_key=profile.openai_api_key)
         if part.text:
             parts.append(part.text)
         if part.image_data_uri:
@@ -131,7 +135,6 @@ async def run_turn(
     # --- Armar mensajes para el LLM ---------------------------------------
     referral = next((m.referral_headline for m in inbound if m.referral_headline), None)
     offered = await ctx.store.get_offered_slots(conv.id)
-    profile = await resolve_profile(ctx)
     system = build_system_prompt(
         profile=profile,
         context=context,
@@ -161,7 +164,9 @@ async def run_turn(
     # --- LLM con tools ----------------------------------------------------
     runtime = ToolRuntime(ctx, conv, str(crm_conv_id), profile=profile)
     try:
-        final_text = await _tool_loop(ctx, messages, runtime)
+        final_text = await _tool_loop(
+            ctx, messages, runtime, api_key=profile.openai_api_key
+        )
     except LlmExhausted as exc:
         logger.error(
             "turno %s: LLM agotó reintentos (%s) — silencio + handoff error",
@@ -250,11 +255,14 @@ async def _fetch_context(ctx: AppContext, identity: str) -> dict[str, Any] | Non
 
 
 async def _tool_loop(
-    ctx: AppContext, messages: list[dict[str, Any]], runtime: ToolRuntime
+    ctx: AppContext,
+    messages: list[dict[str, Any]],
+    runtime: ToolRuntime,
+    api_key: str | None = None,
 ) -> str | None:
     """Rondas de tool-calling hasta obtener texto final (o rendirse)."""
     for _ in range(MAX_TOOL_ROUNDS):
-        reply = await ctx.llm.complete(messages, tools=TOOL_SCHEMAS)
+        reply = await ctx.llm.complete(messages, tools=TOOL_SCHEMAS, api_key=api_key)
         if not reply.tool_calls:
             return reply.content  # turno de puro texto
         # content vacío con tool_calls es normal (turno solo-herramientas)

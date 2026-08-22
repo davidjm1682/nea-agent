@@ -56,6 +56,19 @@ def test_profile_from_payload_tolerante_a_vacios():
     prof = profile_from_payload({}, default_name="Nea")
     assert prof.agent_name == "Nea"
     assert not prof.has_knowledge
+    assert prof.openai_api_key is None
+
+
+def test_profile_from_payload_captura_openai_api_key_propia():
+    # 022 — bring-your-own-key: el CRM la manda ya descifrada.
+    payload = {**PAYLOAD, "openaiApiKey": "sk-cliente-propia"}
+    prof = profile_from_payload(payload, default_name="Nea")
+    assert prof.openai_api_key == "sk-cliente-propia"
+
+
+def test_profile_from_payload_sin_key_propia_es_none():
+    prof = profile_from_payload(PAYLOAD, default_name="Nea")
+    assert prof.openai_api_key is None
 
 
 def test_kb_centinela_del_crm_no_cuenta_como_conocimiento():

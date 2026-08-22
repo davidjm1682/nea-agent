@@ -34,8 +34,9 @@ class FakeLLM:
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        api_key: str | None = None,
     ) -> LlmReply:
-        self.calls.append({"messages": messages, "tools": tools})
+        self.calls.append({"messages": messages, "tools": tools, "api_key": api_key})
         if self.raise_exc is not None:
             raise self.raise_exc
         if self.replies:
@@ -43,10 +44,14 @@ class FakeLLM:
         return LlmReply(content="¡Hola! ¿A qué se dedica tu negocio?")
 
     async def transcribe(
-        self, data: bytes, mime: str, filename: str = "audio.ogg"
+        self,
+        data: bytes,
+        mime: str,
+        filename: str = "audio.ogg",
+        api_key: str | None = None,
     ) -> str:
         self.transcriptions.append(
-            {"bytes": len(data), "mime": mime, "filename": filename}
+            {"bytes": len(data), "mime": mime, "filename": filename, "api_key": api_key}
         )
         return self.transcript_text
 
