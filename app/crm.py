@@ -264,6 +264,26 @@ class CrmClient:
         data: dict[str, Any] = resp.json()
         return data
 
+    async def enviar_foto_propiedad(
+        self, conversation_id: str, propiedad_id: str, ambiente: str
+    ) -> dict[str, Any]:
+        """El CRM manda la foto del catálogo al cliente: `POST /api/bot/propiedades/foto`."""
+        resp = await self._request(
+            "POST",
+            "/api/bot/propiedades/foto",
+            json={"conversationId": conversation_id, "propiedadId": propiedad_id, "ambiente": ambiente},
+        )
+        if resp.status_code == 404:
+            return {"ok": False, "error": "sin_foto", "detalle": "esa propiedad no tiene fotos cargadas"}
+        if resp.status_code == 409:
+            raise CrmConflict(_conflict_code(resp))
+        if resp.status_code == 422:
+            return {"ok": False, "error": "foto_invalida", "detalle": "la foto cargada no se pudo enviar"}
+        if resp.status_code != 200:
+            raise CrmError(f"propiedades/foto devolvió {resp.status_code}")
+        data: dict[str, Any] = resp.json()
+        return {"ok": True, **data}
+
     async def put_ficha(
         self, conversation_id: str, ficha: dict[str, Any]
     ) -> dict[str, Any]:

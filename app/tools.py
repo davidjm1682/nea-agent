@@ -538,11 +538,40 @@ PROPIEDADES_SCHEMA: dict[str, Any] = {
 }
 
 
+FOTO_PROPIEDAD_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "enviar_foto_propiedad",
+        "description": (
+            "Le manda al cliente por WhatsApp la foto de una propiedad del "
+            "catálogo. Úsala SOLO cuando el cliente pida ver fotos o un "
+            "ambiente en su mensaje actual, con el id que devolvió "
+            "buscar_propiedades. Llámala ANTES de escribir tu respuesta: la "
+            "foto sale primero y tu texto después. No pegues enlaces. No "
+            "repitas una foto que ya enviaste en esta conversación. Si no hay "
+            "foto de ese ambiente manda la principal; dilo en tu texto."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "propiedad_id": {"type": "string", "description": "El id de buscar_propiedades"},
+                "ambiente": {
+                    "type": "string",
+                    "enum": ["portada", "living", "dormitorio", "cocina"],
+                    "description": "portada = fotos generales o fachada",
+                },
+            },
+            "required": ["propiedad_id"],
+        },
+    },
+}
+
+
 def con_buscar_propiedades(
     schemas: list[dict[str, Any]], activa: bool
 ) -> list[dict[str, Any]]:
-    """El catálogo del turno más `buscar_propiedades` si está encendida."""
-    return schemas + [PROPIEDADES_SCHEMA] if activa else schemas
+    """El catálogo del turno más `buscar_propiedades` y su foto si está encendida."""
+    return schemas + [PROPIEDADES_SCHEMA, FOTO_PROPIEDAD_SCHEMA] if activa else schemas
 
 
 def _sin_acentos(texto: str) -> str:
@@ -893,6 +922,8 @@ class ToolRuntime:
                 return self._handoff(args)
             if name == "buscar_propiedades" and self._ctx.settings.propiedades_enabled:
                 return await self._buscar_propiedades(args)
+            if name == "enviar_foto_propiedad" and self._ctx.settings.propiedades_enabled:
+                return await self._enviar_foto_propiedad(args)
             if name == "consultar_fuente" and self.fuentes:
                 return await self._consultar_fuente(args)
             if name == "enviar_documento" and self.documentos:
@@ -931,6 +962,15 @@ class ToolRuntime:
             filtros["moneda"] = "CLP"
         data = await self._ctx.crm.buscar_propiedades(filtros)
         return {"ok": True, **data}
+
+    async def _enviar_foto_propiedad(self, args: dict[str, Any]) -> dict[str, Any]:
+        propiedad_id = str(args.get("propiedad_id") or "").strip()
+        if not propiedad_id:
+            return {"ok": False, "error": "falta_propiedad_id"}
+        ambiente = args.get("ambiente")
+        if ambiente not in ("portada", "living", "dormitorio", "cocina"):
+            ambiente = "portada"
+        return await self._ctx.crm.enviar_foto_propiedad(self._crm_conv_id, propiedad_id, ambiente)
 
     async def _update_ficha(self, args: dict[str, Any]) -> dict[str, Any]:
         # Tolera el drift del LLM: manda lo que haya, el CRM normaliza flojo.

@@ -89,3 +89,42 @@ async def test_si_el_crm_falla_el_turno_sigue(respx_mock):
     assert resultado["ok"] is False and resultado["error"] == "crm_error"
     assert rutas["messages"].called
     await ctx.crm.aclose()
+
+
+async def test_la_foto_la_manda_el_crm_con_ids(respx_mock):
+    ctx = make_ctx(make_settings(propiedades_enabled=True))
+    mock_crm_basics(respx_mock)
+    ruta = respx_mock.post(f"{CRM_URL}/api/bot/propiedades/foto").mock(
+        return_value=httpx.Response(200, json={"messageId": "msg_1", "ambiente": "cocina"})
+    )
+    ctx.llm.replies = [
+        LlmReply(
+            content=None,
+            tool_calls=[
+                ToolCall(id="f", name="enviar_foto_propiedad", arguments={"propiedad_id": "prop_1", "ambiente": "cocina"})
+            ],
+        ),
+        LlmReply(content="Te mandé la foto de la cocina."),
+    ]
+    await _turno(ctx, "me muestras la cocina?")
+
+    assert "enviar_foto_propiedad" in _nombres(ctx.llm.calls[0]["tools"])
+    cuerpo = json.loads(ruta.calls[0].request.content)
+    assert cuerpo["propiedadId"] == "prop_1" and cuerpo["ambiente"] == "cocina"
+    resultado = json.loads(ctx.llm.calls[1]["messages"][-1]["content"])
+    assert resultado["ok"] is True and resultado["ambiente"] == "cocina"
+    await ctx.crm.aclose()
+
+
+async def test_propiedad_sin_foto_vuelve_al_modelo(respx_mock):
+    ctx = make_ctx(make_settings(propiedades_enabled=True))
+    mock_crm_basics(respx_mock)
+    respx_mock.post(f"{CRM_URL}/api/bot/propiedades/foto").mock(return_value=httpx.Response(404, json={}))
+    ctx.llm.replies = [
+        LlmReply(content=None, tool_calls=[ToolCall(id="f", name="enviar_foto_propiedad", arguments={"propiedad_id": "prop_9"})]),
+        LlmReply(content="Esa propiedad aún no tiene fotos cargadas."),
+    ]
+    await _turno(ctx, "tienes fotos?")
+    resultado = json.loads(ctx.llm.calls[1]["messages"][-1]["content"])
+    assert resultado["ok"] is False and resultado["error"] == "sin_foto"
+    await ctx.crm.aclose()
