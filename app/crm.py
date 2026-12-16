@@ -254,6 +254,16 @@ class CrmClient:
         data: dict[str, Any] = resp.json()
         return data
 
+    async def buscar_propiedades(self, filtros: dict[str, Any]) -> dict[str, Any]:
+        """Catálogo de propiedades (solo lectura): `GET /api/bot/propiedades`."""
+        resp = await self._request("GET", "/api/bot/propiedades", params=filtros)
+        if es_caida(resp.status_code):
+            raise CrmUnreachable(f"propiedades devolvió {resp.status_code}")
+        if resp.status_code != 200:
+            raise CrmError(f"propiedades devolvió {resp.status_code}")
+        data: dict[str, Any] = resp.json()
+        return data
+
     async def put_ficha(
         self, conversation_id: str, ficha: dict[str, Any]
     ) -> dict[str, Any]:

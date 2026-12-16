@@ -505,6 +505,46 @@ def con_enviar_respuesta_rapida(
     return schemas + [schema_enviar_respuesta_rapida(respuestas)] if respuestas else schemas
 
 
+# Inmobiliarias — catálogo de propiedades del CRM. Solo existe cuando
+# `PROPIEDADES_ENABLED=true`. El CRM calcula el costo mensual total y manda los
+# avisos; el modelo no suma ni asume gastos comunes.
+PROPIEDADES_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "buscar_propiedades",
+        "description": (
+            "Busca propiedades reales en el catálogo de la inmobiliaria. Úsala "
+            "SIEMPRE antes de ofrecer, precisar o responder sobre una propiedad "
+            "(precio, gastos comunes, dormitorios, dirección): lo que no "
+            "devuelva no lo afirmes. Para el detalle de una ya mostrada, pasa "
+            "su id. Devuelve hasta 5, de menor a mayor precio, con el costo "
+            "mensual total (arriendo + gastos comunes) ya calculado y avisos "
+            "que debes respetar. Lista vacía: dilo con honestidad y ofrece "
+            "otra comuna o presupuesto."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "operacion": {"type": "string", "enum": ["arriendo", "venta"]},
+                "comuna": {"type": "string", "description": "Comuna, tal como la dijo el cliente"},
+                "tipo": {"type": "string", "description": "Departamento, Casa u Oficina; vacío si no lo dijo"},
+                "precio_max": {"type": "integer", "description": "Presupuesto máximo; 0 si no lo dio"},
+                "moneda": {"type": "string", "enum": ["CLP", "UF"], "description": "Moneda del presupuesto"},
+                "dormitorios_min": {"type": "integer", "description": "0 si no lo dijo"},
+                "propiedad_id": {"type": "string", "description": "Id de una propiedad ya mostrada, para su detalle"},
+            },
+        },
+    },
+}
+
+
+def con_buscar_propiedades(
+    schemas: list[dict[str, Any]], activa: bool
+) -> list[dict[str, Any]]:
+    """El catálogo del turno más `buscar_propiedades` si está encendida."""
+    return schemas + [PROPIEDADES_SCHEMA] if activa else schemas
+
+
 def _sin_acentos(texto: str) -> str:
     import unicodedata
 
@@ -851,6 +891,8 @@ class ToolRuntime:
                 return await self._route_out()
             if name == "handoff":
                 return self._handoff(args)
+            if name == "buscar_propiedades" and self._ctx.settings.propiedades_enabled:
+                return await self._buscar_propiedades(args)
             if name == "consultar_fuente" and self.fuentes:
                 return await self._consultar_fuente(args)
             if name == "enviar_documento" and self.documentos:
@@ -866,6 +908,29 @@ class ToolRuntime:
                 "error": "crm_error",
                 "detalle": "no pude completar la acción; continúa la conversación o haz handoff",
             }
+
+    async def _buscar_propiedades(self, args: dict[str, Any]) -> dict[str, Any]:
+        filtros: dict[str, Any] = {}
+        for clave, valor in (
+            ("operacion", args.get("operacion")),
+            ("comuna", args.get("comuna")),
+            ("tipo", args.get("tipo")),
+            ("moneda", args.get("moneda")),
+            ("id", args.get("propiedad_id")),
+        ):
+            if isinstance(valor, str) and valor.strip():
+                filtros[clave] = valor.strip()
+        for clave, valor in (
+            ("precio_max", args.get("precio_max")),
+            ("dormitorios_min", args.get("dormitorios_min")),
+        ):
+            if isinstance(valor, (int, float)) and not isinstance(valor, bool) and valor > 0:
+                filtros[clave] = int(valor)
+        # Un tope de precio sin moneda no se puede comparar: el CRM lo ignora.
+        if "precio_max" in filtros and "moneda" not in filtros:
+            filtros["moneda"] = "CLP"
+        data = await self._ctx.crm.buscar_propiedades(filtros)
+        return {"ok": True, **data}
 
     async def _update_ficha(self, args: dict[str, Any]) -> dict[str, Any]:
         # Tolera el drift del LLM: manda lo que haya, el CRM normaliza flojo.

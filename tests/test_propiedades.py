@@ -1,0 +1,91 @@
+"""Inmobiliarias — Nea consulta el catálogo de propiedades del CRM.
+
+`buscar_propiedades` solo existe con `PROPIEDADES_ENABLED=true`. Llama a
+`GET /api/bot/propiedades` y le devuelve al modelo lo que el CRM encontró (con
+el costo mensual total ya calculado y los avisos), sin tocar nada.
+"""
+from __future__ import annotations
+
+import json
+
+import httpx
+
+from app.llm import LlmReply, ToolCall
+from app.main import create_app
+from tests.conftest import CRM_URL, despachar, make_ctx, make_settings, mock_crm_basics
+
+DEPTO = {
+    "id": "prop_1",
+    "nombre": "Depto 2D2B",
+    "operacion": "arriendo",
+    "comuna": "Ñuñoa",
+    "precio": 550000,
+    "moneda": "CLP",
+    "gastosComunes": 60000,
+    "costoMensualTotalClp": 610000,
+    "avisos": [],
+}
+
+
+def _nombres(schemas):
+    return {t["function"]["name"] for t in schemas or []}
+
+
+async def _turno(ctx, texto="busco depto en arriendo en Ñuñoa"):
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(ctx=ctx)), base_url="http://bot.test"
+    ) as client:
+        await despachar(client, ctx, esperar=True, text=texto)
+
+
+async def test_apagada_no_se_ensena(respx_mock):
+    ctx = make_ctx()
+    mock_crm_basics(respx_mock)
+    await _turno(ctx)
+    assert "buscar_propiedades" not in _nombres(ctx.llm.calls[0]["tools"])
+    await ctx.crm.aclose()
+
+
+async def test_encendida_busca_y_devuelve_el_total(respx_mock):
+    ctx = make_ctx(make_settings(propiedades_enabled=True))
+    mock_crm_basics(respx_mock)
+    ruta = respx_mock.get(f"{CRM_URL}/api/bot/propiedades").mock(
+        return_value=httpx.Response(200, json={"propiedades": [DEPTO], "total": 1})
+    )
+    ctx.llm.replies = [
+        LlmReply(
+            content=None,
+            tool_calls=[
+                ToolCall(
+                    id="p",
+                    name="buscar_propiedades",
+                    arguments={"operacion": "arriendo", "comuna": "Ñuñoa", "precio_max": 650000, "dormitorios_min": 0},
+                )
+            ],
+        ),
+        LlmReply(content="Encontré un depto en Ñuñoa por $610.000 al mes con gastos comunes."),
+    ]
+    await _turno(ctx)
+
+    assert "buscar_propiedades" in _nombres(ctx.llm.calls[0]["tools"])
+    consulta = dict(ruta.calls[0].request.url.params)
+    assert consulta == {"operacion": "arriendo", "comuna": "Ñuñoa", "precio_max": "650000", "moneda": "CLP"}
+    resultado = json.loads(ctx.llm.calls[1]["messages"][-1]["content"])
+    assert resultado["ok"] is True
+    assert resultado["propiedades"][0]["costoMensualTotalClp"] == 610000
+    await ctx.crm.aclose()
+
+
+async def test_si_el_crm_falla_el_turno_sigue(respx_mock):
+    ctx = make_ctx(make_settings(propiedades_enabled=True))
+    rutas = mock_crm_basics(respx_mock)
+    respx_mock.get(f"{CRM_URL}/api/bot/propiedades").mock(return_value=httpx.Response(404))
+    ctx.llm.replies = [
+        LlmReply(content=None, tool_calls=[ToolCall(id="p", name="buscar_propiedades", arguments={"comuna": "Ñuñoa"})]),
+        LlmReply(content="Déjame conectarte con un corredor."),
+    ]
+    await _turno(ctx)
+    resultado = json.loads(ctx.llm.calls[1]["messages"][-1]["content"])
+    assert resultado["ok"] is False and resultado["error"] == "crm_error"
+    assert rutas["messages"].called
+    await ctx.crm.aclose()

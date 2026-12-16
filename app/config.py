@@ -171,6 +171,10 @@ class Settings(BaseSettings):
 
     history_window: int = 10
 
+    # Catálogo de propiedades del CRM (`GET /api/bot/propiedades`, inmobiliarias).
+    # Apagado por defecto: un Vocero sin la pantalla Propiedades respondería 404.
+    propiedades_enabled: bool = False
+
     # Cada cuántos segundos, como mucho, se le vuelve a preguntar al CRM si
     # agenda (la bandera AGENDA de Vocero). Antes se preguntaba solo al
     # arrancar: encenderla exigía reiniciar Nea. La pregunta la hace el primer

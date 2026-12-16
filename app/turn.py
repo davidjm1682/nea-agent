@@ -56,6 +56,7 @@ from app.tools import (
     con_enviar_respuesta_rapida,
     documentos_del_contexto,
     respuestas_del_contexto,
+    con_buscar_propiedades,
     con_consultar_fuente,
     solo_encendidas,
     tool_schemas,
@@ -1120,7 +1121,7 @@ async def _tool_loop(
     for _ in range(MAX_TOOL_ROUNDS):
         reply = await ctx.llm.complete(
             messages,
-            tools=con_enviar_respuesta_rapida(con_enviar_documento(con_consultar_fuente(
+            tools=con_buscar_propiedades(con_enviar_respuesta_rapida(con_enviar_documento(con_consultar_fuente(
                 solo_encendidas(
                     con_mover_etapa(
                         tool_schemas(
@@ -1134,6 +1135,8 @@ async def _tool_loop(
                 ),
                 getattr(runtime, "fuentes", []),
             ), getattr(runtime, "documentos", [])), getattr(runtime, "respuestas", [])),
+                bool(ctx.settings.propiedades_enabled),
+            ),
         )
         if not reply.tool_calls:
             # Turno de puro texto. Vacío es "" (el modelo no escribió nada);
