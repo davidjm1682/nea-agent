@@ -171,3 +171,25 @@ async def test_buscar_con_id_perdido_cae_a_la_busqueda_general(respx_mock):
     assert resultado["propiedades"][0]["id"] == "prop_1"
     assert "no corresponde" in resultado["nota"]
     await ctx.crm.aclose()
+
+
+async def test_filtro_de_mas_cae_a_la_comuna_y_queda_registrado(respx_mock, caplog):
+    ctx = make_ctx(make_settings(propiedades_enabled=True))
+    mock_crm_basics(respx_mock)
+
+    def responder(request):
+        lista = [] if "operacion" in request.url.params else [DEPTO]
+        return httpx.Response(200, json={"propiedades": lista, "total": len(lista)})
+
+    respx_mock.get(f"{CRM_URL}/api/bot/propiedades").mock(side_effect=responder)
+    ctx.llm.replies = [
+        LlmReply(content=None, tool_calls=[ToolCall(id="p", name="buscar_propiedades", arguments={"operacion": "venta", "comuna": "Ñuñoa"})]),
+        LlmReply(content="En venta no hay, pero en arriendo sí."),
+    ]
+    with caplog.at_level("INFO"):
+        await _turno(ctx)
+    resultado = json.loads(ctx.llm.calls[1]["messages"][-1]["content"])
+    assert resultado["propiedades"][0]["id"] == "prop_1"
+    assert "otros filtros" in resultado["nota"]
+    assert "herramienta buscar_propiedades" in caplog.text and "venta" in caplog.text
+    await ctx.crm.aclose()

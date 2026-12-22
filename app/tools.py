@@ -968,6 +968,11 @@ class ToolRuntime:
             del filtros["id"]
             data = await self._ctx.crm.buscar_propiedades(filtros)
             return {"ok": True, "nota": "ese id no corresponde; estas son las disponibles", **data}
+        if not data.get("propiedades") and "comuna" in filtros and len(filtros) > 1:
+            solo_comuna = await self._ctx.crm.buscar_propiedades({"comuna": filtros["comuna"]})
+            if solo_comuna.get("propiedades"):
+                nota = "nada calza con otros filtros; esto es lo que hay en esa comuna, di en qué se diferencia"
+                return {"ok": True, "nota": nota, **solo_comuna}
         return {"ok": True, **data}
 
     async def _enviar_foto_propiedad(self, args: dict[str, Any]) -> dict[str, Any]:

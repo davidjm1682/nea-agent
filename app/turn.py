@@ -1139,6 +1139,7 @@ async def _tool_loop(
             ),
         )
         if not reply.tool_calls:
+            logger.info("turno: respuesta de texto")
             # Turno de puro texto. Vacío es "" (el modelo no escribió nada);
             # None queda para las rondas agotadas, que es otro fallo.
             return reply.content or ""
@@ -1162,6 +1163,7 @@ async def _tool_loop(
         )
         for tc in reply.tool_calls:
             result = await runtime.execute(tc.name, tc.arguments)
+            _registrar_herramienta(tc.name, tc.arguments, result)
             messages.append(
                 {
                     "role": "tool",
@@ -1171,6 +1173,21 @@ async def _tool_loop(
             )
     logger.warning("turno: demasiadas rondas de herramientas — corto sin texto")
     return None
+
+
+def _registrar_herramienta(nombre: str, args: Any, result: Any) -> None:
+    """Qué herramienta usó el modelo. Los argumentos solo se escriben en las del
+    catálogo de propiedades: las demás pueden llevar datos del cliente."""
+    datos = result if isinstance(result, dict) else {}
+    catalogo = nombre in ("buscar_propiedades", "enviar_foto_propiedad")
+    logger.info(
+        "turno: herramienta %s args=%s ok=%s error=%s total=%s",
+        nombre,
+        json.dumps(args, ensure_ascii=False) if catalogo else "-",
+        datos.get("ok"),
+        datos.get("error"),
+        datos.get("total"),
+    )
 
 
 SEND_ATTEMPTS = 4  # backoff 1 s, 2 s, 4 s entre intentos (~7 s en el turno)
