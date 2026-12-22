@@ -274,6 +274,11 @@ class CrmClient:
             json={"conversationId": conversation_id, "propiedadId": propiedad_id, "ambiente": ambiente},
         )
         if resp.status_code == 404:
+            # El mismo 404 cubre dos cosas muy distintas: id que no existe y
+            # propiedad sin fotos. Confundirlas hacía decir «no hay fotos».
+            error = _payload(resp).get("error")
+            if isinstance(error, dict) and error.get("code") == "propiedad_no_existe":
+                return {"ok": False, "error": "propiedad_no_existe"}
             return {"ok": False, "error": "sin_foto", "detalle": "esa propiedad no tiene fotos cargadas"}
         if resp.status_code == 409:
             raise CrmConflict(_conflict_code(resp))

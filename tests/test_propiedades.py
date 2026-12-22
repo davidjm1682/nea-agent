@@ -128,3 +128,46 @@ async def test_propiedad_sin_foto_vuelve_al_modelo(respx_mock):
     resultado = json.loads(ctx.llm.calls[1]["messages"][-1]["content"])
     assert resultado["ok"] is False and resultado["error"] == "sin_foto"
     await ctx.crm.aclose()
+
+
+def _no_existe():
+    return httpx.Response(404, json={"error": {"code": "propiedad_no_existe", "message": "no"}})
+
+
+async def test_id_perdido_al_mandar_foto_devuelve_los_ids_vigentes(respx_mock):
+    """Los ids no sobreviven entre turnos: un id inventado no es «sin foto»."""
+    ctx = make_ctx(make_settings(propiedades_enabled=True))
+    mock_crm_basics(respx_mock)
+    respx_mock.post(f"{CRM_URL}/api/bot/propiedades/foto").mock(return_value=_no_existe())
+    respx_mock.get(f"{CRM_URL}/api/bot/propiedades").mock(
+        return_value=httpx.Response(200, json={"propiedades": [DEPTO], "total": 1})
+    )
+    ctx.llm.replies = [
+        LlmReply(content=None, tool_calls=[ToolCall(id="f", name="enviar_foto_propiedad", arguments={"propiedad_id": "inventado", "ambiente": "living"})]),
+        LlmReply(content="Dame un segundo."),
+    ]
+    await _turno(ctx, "muéstrame el living")
+    resultado = json.loads(ctx.llm.calls[1]["messages"][-1]["content"])
+    assert resultado["error"] == "propiedad_no_existe"
+    assert resultado["propiedades"] == [{"id": "prop_1", "nombre": "Depto 2D2B", "comuna": "Ñuñoa"}]
+    await ctx.crm.aclose()
+
+
+async def test_buscar_con_id_perdido_cae_a_la_busqueda_general(respx_mock):
+    ctx = make_ctx(make_settings(propiedades_enabled=True))
+    mock_crm_basics(respx_mock)
+
+    def responder(request):
+        lista = [] if "id" in request.url.params else [DEPTO]
+        return httpx.Response(200, json={"propiedades": lista, "total": len(lista)})
+
+    respx_mock.get(f"{CRM_URL}/api/bot/propiedades").mock(side_effect=responder)
+    ctx.llm.replies = [
+        LlmReply(content=None, tool_calls=[ToolCall(id="p", name="buscar_propiedades", arguments={"propiedad_id": "inventado"})]),
+        LlmReply(content="Sigue disponible."),
+    ]
+    await _turno(ctx, "sigue disponible?")
+    resultado = json.loads(ctx.llm.calls[1]["messages"][-1]["content"])
+    assert resultado["propiedades"][0]["id"] == "prop_1"
+    assert "no corresponde" in resultado["nota"]
+    await ctx.crm.aclose()

@@ -546,7 +546,8 @@ FOTO_PROPIEDAD_SCHEMA: dict[str, Any] = {
             "Le manda al cliente por WhatsApp la foto de una propiedad del "
             "catálogo. Úsala SOLO cuando el cliente pida ver fotos o un "
             "ambiente en su mensaje actual, con el id que devolvió "
-            "buscar_propiedades. Llámala ANTES de escribir tu respuesta: la "
+            "buscar_propiedades EN ESTE TURNO (los ids no se recuerdan entre "
+            "mensajes: busca primero). Llámala ANTES de escribir tu respuesta: la "
             "foto sale primero y tu texto después. No pegues enlaces. No "
             "repitas una foto que ya enviaste en esta conversación. Si no hay "
             "foto de ese ambiente manda la principal; dilo en tu texto."
@@ -961,6 +962,12 @@ class ToolRuntime:
         if "precio_max" in filtros and "moneda" not in filtros:
             filtros["moneda"] = "CLP"
         data = await self._ctx.crm.buscar_propiedades(filtros)
+        if "id" in filtros and not data.get("propiedades"):
+            # Los ids no sobreviven entre turnos: uno viejo o inventado no
+            # significa que la propiedad se haya ido.
+            del filtros["id"]
+            data = await self._ctx.crm.buscar_propiedades(filtros)
+            return {"ok": True, "nota": "ese id no corresponde; estas son las disponibles", **data}
         return {"ok": True, **data}
 
     async def _enviar_foto_propiedad(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -970,7 +977,17 @@ class ToolRuntime:
         ambiente = args.get("ambiente")
         if ambiente not in ("portada", "living", "dormitorio", "cocina"):
             ambiente = "portada"
-        return await self._ctx.crm.enviar_foto_propiedad(self._crm_conv_id, propiedad_id, ambiente)
+        resultado = await self._ctx.crm.enviar_foto_propiedad(self._crm_conv_id, propiedad_id, ambiente)
+        if resultado.get("error") != "propiedad_no_existe":
+            return resultado
+        data = await self._ctx.crm.buscar_propiedades({})
+        return {
+            **resultado,
+            "detalle": "ese id no existe; llama otra vez a enviar_foto_propiedad con el id correcto de esta lista",
+            "propiedades": [
+                {k: p.get(k) for k in ("id", "nombre", "comuna")} for p in data.get("propiedades", [])
+            ],
+        }
 
     async def _update_ficha(self, args: dict[str, Any]) -> dict[str, Any]:
         # Tolera el drift del LLM: manda lo que haya, el CRM normaliza flojo.
