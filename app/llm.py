@@ -15,6 +15,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -41,6 +42,35 @@ SIN_ENTRENAMIENTO: dict[str, Any] = {"data_collection": "deny"}
 
 class LlmExhausted(Exception):
     """El LLM falló todos los reintentos — el turno debe degradar en silencio."""
+
+
+_MARCA_FILTRADA = re.compile(r"</arg_value>|<arg_key>")
+_PAR_FILTRADO = re.compile(
+    r"<arg_key>(.*?)</arg_key>\s*(?:<arg_value>)?(.*?)(?=</arg_value>|<arg_key>|$)", re.DOTALL
+)
+
+
+def _valor_filtrado(crudo: str) -> Any:
+    crudo = crudo.strip()
+    try:
+        return json.loads(crudo)
+    except ValueError:
+        return crudo
+
+
+def separar_argumentos(args: dict[str, Any]) -> dict[str, Any]:
+    """GLM a veces deja su formato interno dentro de un argumento
+    (`Ñuñoa</arg_value><arg_key>operacion</arg_key> arriendo`): se separa en los
+    argumentos que quiso mandar, sin pisar los que ya venían bien."""
+    limpio: dict[str, Any] = {}
+    pegados: dict[str, Any] = {}
+    for clave, valor in args.items():
+        if isinstance(valor, str) and _MARCA_FILTRADA.search(valor):
+            for k, v in _PAR_FILTRADO.findall(valor):
+                pegados[k.strip()] = _valor_filtrado(v)
+            valor = _MARCA_FILTRADA.split(valor, maxsplit=1)[0].strip()
+        limpio[clave] = valor
+    return {**pegados, **limpio}
 
 
 @dataclass
@@ -424,6 +454,8 @@ class OpenAiLlm:
             except (TypeError, ValueError):
                 logger.warning("llm: arguments malformados en %s — uso {}", name)
                 args = {}
+            if isinstance(args, dict):
+                args = separar_argumentos(args)
             tool_calls.append(
                 ToolCall(id=getattr(tc, "id", "") or "", name=name, arguments=args)
             )
