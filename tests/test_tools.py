@@ -312,3 +312,21 @@ async def test_reschedule_sin_cita_manda_a_book(runtime_y_ctx, respx_mock):
     )
     assert result["ok"] is False
     assert result["error"] == "sin_cita"
+
+
+async def test_book_guarda_la_propiedad_y_la_confirma(runtime_y_ctx, respx_mock):
+    runtime, ctx, conv = runtime_y_ctx
+    bookings = respx_mock.post(f"{CRM_URL}/api/bot/bookings").mock(
+        return_value=httpx.Response(201, json={"bookingId": "bk_1", "label": "lunes 20 de julio, 10:00 am"})
+    )
+    respx_mock.put(f"{CRM_URL}/api/bot/ficha").mock(
+        return_value=httpx.Response(200, json={"ficha": {}, "stageMoved": True})
+    )
+    result = await runtime.execute(
+        "book_session",
+        {"start_utc": "2026-07-20T16:00:00Z", "propiedad": "  Casa 3D2B en La Reina  "},
+    )
+    assert result["ok"] is True
+    body = json.loads(bookings.calls[0].request.content)
+    assert body["propiedad"] == "Casa 3D2B en La Reina"
+    assert "Propiedad: Casa 3D2B en La Reina" in runtime.finalize_reply("listo")

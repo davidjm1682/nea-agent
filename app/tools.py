@@ -141,6 +141,15 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                             "en vez de reservar."
                         ),
                     },
+                    "propiedad": {
+                        "type": "string",
+                        "description": (
+                            "Si la cita es para visitar una propiedad: cuál es, en "
+                            "pocas palabras (tipo, dormitorios y comuna, p. ej. "
+                            "'Casa 3D2B en La Reina'). Solo la que el lead está "
+                            "viendo; si no está claro, omítelo."
+                        ),
+                    },
                 },
                 "required": ["start_utc", "dia_confirmado"],
             },
@@ -1385,6 +1394,7 @@ class ToolRuntime:
             return error or {"ok": False, "error": "slot_no_ofrecido"}
         try:
             consent = args.get("recordatorios_aceptados") is True
+            propiedad = " ".join(str(args.get("propiedad") or "").split())[:160]
             if getattr(self._ctx.crm, "supports_agenda_v2", False):
                 adicional = args.get("cita_adicional") is True
                 try:
@@ -1399,8 +1409,13 @@ class ToolRuntime:
                         raise
                     return await self._mover_en_vez_de_reservar(chosen, exc.payload)
             else:
+                extra = (
+                    {"propiedad": propiedad}
+                    if propiedad and getattr(self._ctx.crm, "acepta_propiedad", False)
+                    else {}
+                )
                 result = await self._ctx.crm.create_booking(
-                    self._crm_conv_id, _iso_z(chosen.start_utc)
+                    self._crm_conv_id, _iso_z(chosen.start_utc), **extra
                 )
         except SlotTaken as exc:
             # El slot se ocupó entre oferta y elección: alternativas frescas.
@@ -1421,6 +1436,7 @@ class ToolRuntime:
         meeting_url, link_pending = _meeting(result)
         self.booking_confirmation = {
             "label": chosen.label or result.get("label"),
+            "propiedad": propiedad,
             "meeting_url": meeting_url,
             "link_pending": link_pending,
             "reminder_consent": bool(result.get("reminderConsent", False)),
@@ -1464,6 +1480,8 @@ class ToolRuntime:
             return text
         label = data.get("label") or "el horario acordado"
         parts = [f"Listo, tu cita quedó confirmada para {label}."]
+        if data.get("propiedad"):
+            parts.append(f"Propiedad: {data['propiedad']}")
         if data.get("meeting_url"):
             parts.append(f"Enlace de la reunión: {data['meeting_url']}")
         elif data.get("link_pending"):

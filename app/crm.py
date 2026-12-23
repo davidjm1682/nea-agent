@@ -181,6 +181,9 @@ def canonical_handoff_reason(reason: str | None) -> str:
 
 class CrmClient:
     media_path = "/api/bot/media/"
+    #: El Vocero raíz guarda qué propiedad se va a visitar.
+    acepta_propiedad = True
+
     def __init__(
         self,
         base_url: str,
@@ -434,13 +437,12 @@ class CrmClient:
         return True if resultado is None else resultado
 
     async def create_booking(
-        self, conversation_id: str, start_utc: str
+        self, conversation_id: str, start_utc: str, propiedad: str | None = None
     ) -> dict[str, Any]:
-        resp = await self._request(
-            "POST",
-            "/api/bot/bookings",
-            json={"conversationId": conversation_id, "startUtc": start_utc},
-        )
+        body = {"conversationId": conversation_id, "startUtc": start_utc}
+        if propiedad:
+            body["propiedad"] = propiedad
+        resp = await self._request("POST", "/api/bot/bookings", json=body)
         if resp.status_code == 409:
             raise _booking_conflict(resp)
         _404_de_agenda(resp, "bookings")
